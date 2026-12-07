@@ -4,20 +4,28 @@ use core::sync::atomic::Ordering;
 use core::{marker::PhantomData, ptr::NonNull, result::Result, sync::atomic::AtomicU8};
 
 /// Atomically test and set a bit in an array.
+///
+/// Uses `Acquire` to synchronize with the `Release` clear in `atomic_btc`
+/// when a freed slot is reused. Because eight slots share one `AtomicU8`,
+/// every bitmap modification must remain a read-modify-write (never a plain
+/// `store`) so release sequences across shared bytes stay unbroken.
 fn atomic_bts(arr: &[AtomicU8], idx: usize) -> Option<bool> {
     let el = arr.get(idx / 8)?;
     let bit = (idx % 8) as u8;
 
-    let val = el.fetch_or(1 << bit, Ordering::Relaxed);
+    let val = el.fetch_or(1 << bit, Ordering::Acquire);
     Some((val & (1 << bit)) != 0)
 }
 
 /// Atomically test and clear a bit in an array.
+///
+/// Uses `Release` so prior slot accesses and `drop_in_place` happen-before
+/// the next thread that claims this slot via `atomic_bts`.
 fn atomic_btc(arr: &[AtomicU8], idx: usize) -> Option<bool> {
     let el = arr.get(idx / 8)?;
     let bit = (idx % 8) as u8;
 
-    let val = el.fetch_and(!(1 << bit), Ordering::Relaxed);
+    let val = el.fetch_and(!(1 << bit), Ordering::Release);
     Some((val & (1 << bit)) != 0)
 }
 
